@@ -268,6 +268,34 @@ export async function listMessages(uid, otherUid, limit = 40) {
   }));
 }
 
+export async function markMessagesRead(uid, otherUid) {
+  requireFirebase();
+  await requireConversationAccess(uid, otherUid);
+
+  const convoRef = db.collection('conversations').doc(idPair(uid, otherUid));
+  const snap = await convoRef.collection('messages')
+    .orderBy('createdAt', 'desc')
+    .limit(100)
+    .get();
+
+  const unread = snap.docs.filter(doc =>
+    doc.data().senderUid !== uid && !doc.data().readAt
+  );
+
+  if (unread.length) {
+    const batch = db.batch();
+    for (const doc of unread) {
+      batch.update(doc.ref, {
+        deliveredAt: doc.data().deliveredAt || FieldValue.serverTimestamp(),
+        readAt: FieldValue.serverTimestamp()
+      });
+    }
+    await batch.commit();
+  }
+
+  return { updated: unread.length };
+}
+
 export async function sendMessage(uid, otherUid, {
   text = '',
   imageData = null,

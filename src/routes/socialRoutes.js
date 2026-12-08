@@ -46,6 +46,7 @@ router.post('/friends/:uid/decline', requireCsrf, controller.declineFriend);
 router.delete('/friends/:uid', requireCsrf, controller.removeFriend);
 router.get('/conversations', controller.conversations);
 router.get('/messages/:uid', controller.messages);
+router.post('/messages/:uid/read', requireCsrf, controller.markMessagesRead);
 router.post('/messages/:uid', requireCsrf, validateBody(messageSchema), controller.sendMessage);
 router.get('/notifications', controller.notifications);
 router.patch('/notifications/:notificationId/read', requireCsrf, controller.markNotification);
