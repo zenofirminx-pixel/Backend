@@ -268,12 +268,50 @@ export async function listMessages(uid, otherUid, limit = 40) {
   }));
 }
 
-export async function sendMessage(uid, otherUid, text) {
+export async function sendMessage(uid, otherUid, {
+  text = '',
+  imageData = null,
+  imageMimeType = null
+} = {}) {
   requireFirebase();
 
   const value = String(text || '').trim();
-  if (!value || value.length > 4000) {
-    throw httpError(400, 'Message vide ou trop long.', 'INVALID_MESSAGE');
+
+  if (value.length > 4000) {
+    throw httpError(400, 'Message trop long.', 'INVALID_MESSAGE');
+  }
+
+  let image = null;
+
+  if (imageData) {
+    const match = typeof imageData === 'string'
+      ? imageData.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/)
+      : null;
+
+    if (!match || match[1] !== imageMimeType) {
+      throw httpError(400, 'Image invalide ou type incorrect.', 'INVALID_MESSAGE_IMAGE');
+    }
+
+    const bytes = Buffer.from(match[2], 'base64');
+
+    if (
+      !bytes.length ||
+      bytes.length > 420_000 ||
+      bytes.toString('base64') !== match[2]
+    ) {
+      throw httpError(413, 'Image trop volumineuse ou invalide.', 'MESSAGE_IMAGE_TOO_LARGE');
+    }
+
+    image = {
+      imageData: match[0],
+      imageMimeType: match[1]
+    };
+  } else if (imageMimeType) {
+    throw httpError(400, 'Données de l’image manquantes.', 'INVALID_MESSAGE_IMAGE');
+  }
+
+  if (!value && !image) {
+    throw httpError(400, 'Le message doit contenir du texte ou une image.', 'INVALID_MESSAGE');
   }
 
   if (await isBlockedEither(uid, otherUid)) {
@@ -339,16 +377,21 @@ export async function sendMessage(uid, otherUid, text) {
       }
     }
 
+    const preview = value
+      ? value.slice(0, 140)
+      : '📷 Image';
+
     tx.set(convoRef, {
       members: [uid, otherUid].sort(),
       updatedAt: FieldValue.serverTimestamp(),
-      lastMessage: value.slice(0, 140),
+      lastMessage: preview,
       lastSenderUid: uid
     }, { merge: true });
 
     tx.create(messageRef, {
       senderUid: uid,
       text: value,
+      ...(image || {}),
       createdAt: FieldValue.serverTimestamp()
     });
   });
@@ -368,11 +411,11 @@ export async function sendMessage(uid, otherUid, text) {
     id: messageRef.id,
     senderUid: uid,
     text: value,
+    ...(image || {}),
     createdAt: Date.now(),
     sender: cleanUser(uid, sender)
   };
 }
-
 export async function listNotifications(uid, limit = 50) {
   requireFirebase();
   const snap = await db.collection('users').doc(uid).collection('notifications').orderBy('createdAt', 'desc').limit(Math.min(Math.max(Number(limit) || 50, 1), 100)).get();

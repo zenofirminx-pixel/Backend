@@ -10,7 +10,17 @@ const storySchema = z.object({
   photoMimeType: z.enum(['image/jpeg', 'image/png', 'image/webp'])
 }).strict();
 const commentSchema = z.object({ text: z.string().trim().min(1).max(2000) }).strict();
-const messageSchema = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
+const messageSchema = z.object({
+  text: z.string().trim().max(4000).optional().default(''),
+  imageData: z.string().max(565000).nullable().optional(),
+  imageMimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).nullable().optional()
+}).strict()
+  .refine(data => data.text.length > 0 || !!data.imageData, {
+    message: 'Un message doit contenir du texte ou une image.'
+  })
+  .refine(data => !data.imageData || !!data.imageMimeType, {
+    message: 'Le type de l’image est obligatoire.'
+  });
 const reportSchema = z.object({ targetType: z.enum(['user', 'post', 'comment', 'message']), targetId: z.string().min(1).max(160), reason: z.enum(['spam', 'harassment', 'inappropriate', 'impersonation', 'other']), details: z.string().max(1000).optional().default('') }).strict();
 router.get('/feed', controller.feed);
 router.get('/stories', controller.stories);

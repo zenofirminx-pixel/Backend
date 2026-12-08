@@ -16,7 +16,7 @@ export const friends = asyncHandler(async (req, res) => success(res, { friends: 
 export const friendRequests = asyncHandler(async (req, res) => success(res, { requests: await social.listFriendRequests(req.user.uid) }));
 export const conversations = asyncHandler(async (req, res) => success(res, { conversations: await social.listConversations(req.user.uid) }));
 export const messages = asyncHandler(async (req, res) => success(res, { messages: await social.listMessages(req.user.uid, req.params.uid, req.query.limit) }));
-export const sendMessage = asyncHandler(async (req, res) => success(res, { message: await social.sendMessage(req.user.uid, req.params.uid, req.body.text) }, 201));
+export const sendMessage = asyncHandler(async (req, res) => success(res, { message: await social.sendMessage(req.user.uid, req.params.uid, req.body) }, 201));
 export const notifications = asyncHandler(async (req, res) => success(res, { notifications: await social.listNotifications(req.user.uid, req.query.limit) }));
 export const markNotification = asyncHandler(async (req, res) => success(res, await social.markNotificationRead(req.user.uid, req.params.notificationId)));
 export const publicProfile = asyncHandler(async (req, res) => success(res, await social.getPublicProfile(req.user.uid, req.params.uid)));
