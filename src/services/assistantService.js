@@ -98,22 +98,94 @@ ${knowledgeText}`;
   return { reply, conversationId: 'main', usage: completion.usage || null };
 }
 
+function messageTime(value) {
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  if (value instanceof Date) return value.getTime();
+  return typeof value === 'number' ? value : 0;
+}
+
+function sortMessagesChronologically(docs) {
+  return docs
+    .map((doc) => ({
+      id: doc.id,
+      ...doc.data()
+    }))
+    .sort((a, b) => {
+      const timeDifference = messageTime(a.createdAt) - messageTime(b.createdAt);
+      if (timeDifference !== 0) return timeDifference;
+
+      if (Number.isInteger(a.turnIndex) && Number.isInteger(b.turnIndex)) {
+        if (a.turnIndex !== b.turnIndex) return a.turnIndex - b.turnIndex;
+      }
+
+      const roleOrder = (a.roleOrder ?? (a.role === 'user' ? 0 : 1))
+        - (b.roleOrder ?? (b.role === 'user' ? 0 : 1));
+
+      if (roleOrder !== 0) return roleOrder;
+      return a.id.localeCompare(b.id);
+    })
+    .filter((item) =>
+      ['user', 'assistant'].includes(item.role) &&
+      typeof item.content === 'string'
+    )
+    .map((item) => ({
+      role: item.role,
+      content: item.content
+    }));
+}
+
 async function loadRecentHistory(uid) {
-  const ref = db.collection('users').doc(uid).collection(HISTORY_COLLECTION).doc('main').collection('messages');
-  const snap = await ref.orderBy('createdAt', 'desc').limit(env.assistantMaxHistoryMessages).get();
-  return snap.docs.reverse().map((doc) => {
-    const data = doc.data();
-    return { role: data.role, content: data.content };
-  }).filter((item) => ['user', 'assistant'].includes(item.role) && typeof item.content === 'string');
+  const ref = db.collection('users')
+    .doc(uid)
+    .collection(HISTORY_COLLECTION)
+    .doc('main')
+    .collection('messages');
+
+  const snap = await ref
+    .orderBy('createdAt', 'desc')
+    .limit(env.assistantMaxHistoryMessages)
+    .get();
+
+  return sortMessagesChronologically(snap.docs);
 }
+
 async function saveTurn(uid, userMessage, assistantReply) {
-  const ref = db.collection('users').doc(uid).collection(HISTORY_COLLECTION).doc('main').collection('messages');
-  const batch = db.batch();
-  for (const [role, content] of [['user', userMessage], ['assistant', assistantReply]]) {
-    batch.set(ref.doc(), { role, content, createdAt: FieldValue.serverTimestamp() });
-  }
-  await batch.commit();
+  const conversationRef = db.collection('users')
+    .doc(uid)
+    .collection(HISTORY_COLLECTION)
+    .doc('main');
+
+  const messagesRef = conversationRef.collection('messages');
+  const userRef = messagesRef.doc();
+  const assistantRef = messagesRef.doc();
+
+  await db.runTransaction(async (transaction) => {
+    const conversationSnap = await transaction.get(conversationRef);
+    const previousIndex = Number(conversationSnap.data()?.lastTurnIndex) || 0;
+    const turnIndex = previousIndex + 1;
+
+    transaction.set(conversationRef, {
+      lastTurnIndex: turnIndex
+    }, { merge: true });
+
+    transaction.set(userRef, {
+      role: 'user',
+      content: userMessage,
+      turnIndex,
+      roleOrder: 0,
+      createdAt: FieldValue.serverTimestamp()
+    });
+
+    transaction.set(assistantRef, {
+      role: 'assistant',
+      content: assistantReply,
+      turnIndex,
+      roleOrder: 1,
+      createdAt: FieldValue.serverTimestamp()
+    });
+  });
 }
+
 function sanitizeHistory(history, max) {
   if (!Array.isArray(history)) return [];
   return history.slice(-max).filter((item) => item && ['user', 'assistant'].includes(item.role) && typeof item.content === 'string')
@@ -135,16 +207,7 @@ export async function getConversationHistory(uid) {
     .limit(env.assistantMaxHistoryMessages)
     .get();
 
-  const messages = snap.docs.reverse().map((doc) => {
-    const data = doc.data();
-    return {
-      role: data.role,
-      content: data.content
-    };
-  }).filter((item) =>
-    ['user', 'assistant'].includes(item.role) &&
-    typeof item.content === 'string'
-  );
-
-  return { messages };
+  return {
+    messages: sortMessagesChronologically(snap.docs)
+  };
 }
