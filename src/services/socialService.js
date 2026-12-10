@@ -40,15 +40,37 @@ export async function getFeed({ uid, limit = 20, before = null }) {
   }
   const snap = await query.get();
   const visibleDocs = snap.docs.filter(doc => !blocked.has(doc.data().authorUid)).slice(0, n);
+
+  const authorCache = new Map();
+  const resolveAuthor = (authorUid, fallback = {}) => {
+    if (!authorCache.has(authorUid)) {
+      authorCache.set(authorUid, (async () => {
+        const [userSnap, avatarSnap] = await Promise.all([
+          db.collection('users').doc(authorUid).get(),
+          db.collection('avatars').doc(authorUid).get()
+        ]);
+        const user = userSnap.exists ? userSnap.data() : fallback;
+        const avatar = avatarSnap.exists ? avatarSnap.data() : {};
+        const photoURL = avatar.data
+          ? `data:${avatar.contentType || 'image/webp'};base64,${avatar.data}`
+          : user.photoURL || fallback.photoURL || '';
+        return cleanUser(authorUid, { ...fallback, ...user, photoURL });
+      })());
+    }
+    return authorCache.get(authorUid);
+  };
+
   const posts = await Promise.all(visibleDocs.map(async doc => {
     const data = doc.data();
-    const [likeSnap, ownLike, commentSnap] = await Promise.all([
+    const authorUid = data.authorUid || data.author?.uid || '';
+    const [likeSnap, ownLike, commentSnap, author] = await Promise.all([
       doc.ref.collection('likes').count().get(),
       doc.ref.collection('likes').doc(uid).get(),
-      doc.ref.collection('comments').count().get()
+      doc.ref.collection('comments').count().get(),
+      resolveAuthor(authorUid, data.author || {})
     ]);
     return {
-      id: doc.id, author: cleanUser(data.authorUid, data.author || {}),
+      id: doc.id, author,
       text: data.text || '', photoData: data.photoData || null,
       photoMimeType: data.photoMimeType || null,
       createdAt: dateValue(data.createdAt), likesCount: likeSnap.data().count,
