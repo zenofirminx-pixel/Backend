@@ -491,8 +491,23 @@ export async function listConversations(uid) {
     } catch {
       return null;
     }
-    const other = await requireUser(otherUid);
-    return { id: doc.id, user: cleanUser(otherUid, other), lastMessage: data.lastMessage || '', lastSenderUid: data.lastSenderUid || '', updatedAt: dateValue(data.updatedAt) };
+    const [other, avatarSnap] = await Promise.all([
+      requireUser(otherUid),
+      db.collection('avatars').doc(otherUid).get()
+    ]);
+
+    const avatar = avatarSnap.exists ? avatarSnap.data() : {};
+    const photoURL = avatar.data
+      ? `data:${avatar.contentType || 'image/webp'};base64,${avatar.data}`
+      : other.photoURL || '';
+
+    return {
+      id: doc.id,
+      user: cleanUser(otherUid, { ...other, photoURL }),
+      lastMessage: data.lastMessage || '',
+      lastSenderUid: data.lastSenderUid || '',
+      updatedAt: dateValue(data.updatedAt)
+    };
   }));
   return entries.filter(Boolean).sort((a, b) => b.updatedAt - a.updatedAt);
 }
