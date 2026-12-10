@@ -26,6 +26,8 @@ export const env = Object.freeze({
   totpEncryptionKey: process.env.TOTP_ENCRYPTION_KEY || '',
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  translationApiKey: process.env.TRANSLATION_API_KEY || process.env.OPENAI_API_KEY || '',
+  translationModel: process.env.TRANSLATION_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini',
   openaiMaxOutputTokens: positiveInt(process.env.OPENAI_MAX_OUTPUT_TOKENS, 900),
   assistantMaxMessageChars: positiveInt(process.env.ASSISTANT_MAX_MESSAGE_CHARS, 2000),
   assistantMaxHistoryMessages: positiveInt(process.env.ASSISTANT_MAX_HISTORY_MESSAGES, 12),

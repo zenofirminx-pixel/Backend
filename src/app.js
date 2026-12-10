@@ -14,6 +14,7 @@ import authRoutes from './routes/authRoutes.js';
 import assistantRoutes from './routes/assistantRoutes.js';
 import profileRoutes from './routes/profileRoutes.js';
 import socialRoutes from './routes/socialRoutes.js';
+import translationRoutes from './routes/translationRoutes.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -45,9 +46,21 @@ const assistantLimiter = rateLimit({
   standardHeaders: 'draft-7', legacyHeaders: false,
   message: { success: false, code: 'ASSISTANT_RATE_LIMITED', message: 'Limite de messages atteinte. Réessayez dans une minute.' }
 });
+const translationLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    code: 'TRANSLATION_RATE_LIMITED',
+    message: 'Limite de traductions atteinte. Réessayez dans une minute.'
+  }
+});
 app.use('/api/social', requireAuth, requireVerifiedEmail, socialRoutes);
 app.use('/api/profile', requireAuth, profileRoutes);
 app.use('/api/assistant', requireAuth, assistantLimiter, assistantRoutes);
+app.use('/api/translation', requireAuth, requireVerifiedEmail, translationLimiter, translationRoutes);
 app.use(notFound);
 app.use(errorHandler);
 export default app;
