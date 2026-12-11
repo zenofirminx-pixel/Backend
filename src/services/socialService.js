@@ -63,10 +63,11 @@ export async function getFeed({ uid, limit = 20, before = null }) {
   const posts = await Promise.all(visibleDocs.map(async doc => {
     const data = doc.data();
     const authorUid = data.authorUid || data.author?.uid || '';
-    const [likeSnap, ownLike, commentSnap, author] = await Promise.all([
+    const [likeSnap, ownLike, commentSnap, ownFavorite, author] = await Promise.all([
       doc.ref.collection('likes').count().get(),
       doc.ref.collection('likes').doc(uid).get(),
       doc.ref.collection('comments').count().get(),
+      db.collection('users').doc(uid).collection('favorites').doc(doc.id).get(),
       resolveAuthor(authorUid, data.author || {})
     ]);
     return {
@@ -74,7 +75,7 @@ export async function getFeed({ uid, limit = 20, before = null }) {
       text: data.text || '', photoData: data.photoData || null,
       photoMimeType: data.photoMimeType || null,
       createdAt: dateValue(data.createdAt), likesCount: likeSnap.data().count,
-      commentsCount: commentSnap.data().count, likedByMe: ownLike.exists
+      commentsCount: commentSnap.data().count, likedByMe: ownLike.exists, favoritedByMe: ownFavorite.exists
     };
   }));
   return { posts, nextCursor: snap.docs.length >= n ? snap.docs.at(-1).id : null };
@@ -140,6 +141,85 @@ export async function toggleLike(uid, postId) {
   if (liked && post.data().authorUid !== uid) await notify(post.data().authorUid, { type: 'like', actorUid: uid, postId });
   return { liked, likesCount: Math.max(0, post.data().likesCount || 0) };
 }
+export async function toggleFavorite(uid, postId) {
+  requireFirebase();
+  if (!postId || typeof postId !== 'string') {
+    throw httpError(400, 'Identifiant de publication invalide.', 'INVALID_POST_ID');
+  }
+  const postRef = db.collection('posts').doc(postId);
+  const favoriteRef = db.collection('users').doc(uid).collection('favorites').doc(postId);
+  const post = await postRef.get();
+  if (!post.exists) throw httpError(404, 'Publication introuvable.', 'POST_NOT_FOUND');
+  const authorUid = post.data().authorUid;
+  if (authorUid && await isBlockedEither(uid, authorUid)) {
+    throw httpError(403, 'Cette action n’est pas autorisée.', 'USER_BLOCKED');
+  }
+  let favorited;
+  await db.runTransaction(async tx => {
+    const favorite = await tx.get(favoriteRef);
+    favorited = !favorite.exists;
+    if (favorited) {
+      tx.create(favoriteRef, { postId, uid, createdAt: FieldValue.serverTimestamp() });
+    } else {
+      tx.delete(favoriteRef);
+    }
+  });
+  return { favorited, postId };
+}
+
+export async function listFavorites(uid, limit = 50) {
+  requireFirebase();
+
+  const n = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const favoritesRef = db.collection('users').doc(uid).collection('favorites');
+  const [snapshot, blocked] = await Promise.all([
+    favoritesRef.orderBy('createdAt', 'desc').limit(n).get(),
+    blockedIds(uid)
+  ]);
+
+  const favorites = await Promise.all(snapshot.docs.map(async favoriteDoc => {
+    const postId = favoriteDoc.id;
+    const postRef = db.collection('posts').doc(postId);
+    const postSnap = await postRef.get();
+
+    if (!postSnap.exists) return null;
+
+    const data = postSnap.data();
+    const authorUid = data.authorUid || data.author?.uid || '';
+    if (authorUid && blocked.has(authorUid)) return null;
+
+    const [userSnap, avatarSnap, likeSnap, ownLike, commentSnap] = await Promise.all([
+      db.collection('users').doc(authorUid).get(),
+      db.collection('avatars').doc(authorUid).get(),
+      postRef.collection('likes').count().get(),
+      postRef.collection('likes').doc(uid).get(),
+      postRef.collection('comments').count().get()
+    ]);
+
+    const user = userSnap.exists ? userSnap.data() : (data.author || {});
+    const avatar = avatarSnap.exists ? avatarSnap.data() : {};
+    const photoURL = avatar.data
+      ? `data:${avatar.contentType || 'image/webp'};base64,${avatar.data}`
+      : user.photoURL || data.author?.photoURL || '';
+
+    return {
+      id: postId,
+      author: cleanUser(authorUid, { ...(data.author || {}), ...user, photoURL }),
+      text: data.text || '',
+      photoData: data.photoData || null,
+      photoMimeType: data.photoMimeType || null,
+      createdAt: dateValue(data.createdAt),
+      likesCount: likeSnap.data().count,
+      commentsCount: commentSnap.data().count,
+      likedByMe: ownLike.exists,
+      favoritedByMe: true,
+      favoritedAt: dateValue(favoriteDoc.data().createdAt)
+    };
+  }));
+
+  return { favorites: favorites.filter(Boolean) };
+}
+
 export async function listComments(postId, limit = 30) {
   requireFirebase();
   const post = await db.collection('posts').doc(postId).get();

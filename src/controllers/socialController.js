@@ -6,6 +6,8 @@ export const createStory = asyncHandler(async (req, res) => success(res, { story
 export const deleteStory = asyncHandler(async (req, res) => success(res, await social.deleteStory(req.user.uid, req.params.storyId)));
 export const createPost = asyncHandler(async (req, res) => success(res, { post: await social.createPost(req.user.uid, req.body) }, 201));
 export const deletePost = asyncHandler(async (req, res) => success(res, await social.deletePost(req.user.uid, req.params.postId)));
+export const toggleFavorite = asyncHandler(async (req, res) => success(res, await social.toggleFavorite(req.user.uid, req.params.postId)));
+export const favorites = asyncHandler(async (req, res) => success(res, await social.listFavorites(req.user.uid, req.query.limit)));
 export const likePost = asyncHandler(async (req, res) => success(res, await social.toggleLike(req.user.uid, req.params.postId)));
 export const getComments = asyncHandler(async (req, res) => success(res, { comments: await social.listComments(req.params.postId, req.query.limit) }));
 export const postComment = asyncHandler(async (req, res) => success(res, { comment: await social.addComment(req.user.uid, req.params.postId, req.body.text) }, 201));

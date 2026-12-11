@@ -29,6 +29,8 @@ router.delete('/stories/:storyId', requireCsrf, controller.deleteStory);
 
 router.post('/posts', requireCsrf, validateBody(postSchema), controller.createPost);
 router.delete('/posts/:postId', requireCsrf, controller.deletePost);
+router.get('/favorites', controller.favorites);
+router.post('/posts/:postId/favorite', requireCsrf, controller.toggleFavorite);
 router.post('/posts/:postId/like', requireCsrf, controller.likePost);
 router.get('/posts/:postId/comments', controller.getComments);
 router.post('/posts/:postId/comments', requireCsrf, validateBody(commentSchema), controller.postComment);
