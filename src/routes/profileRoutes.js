@@ -13,7 +13,9 @@ const profileSchema = z.object({
   username: z.string().trim().min(3).max(24)
     .regex(/^[a-zA-Z0-9_]+$/).optional(),
   birthDate: z.string().max(20).optional(),
-  gender: z.enum(['', 'female', 'male', 'other', 'prefer_not_say']).optional()
+  gender: z.enum(['', 'female', 'male', 'other', 'prefer_not_say']).optional(),
+  language: z.string().trim().min(2).max(10)
+    .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/).optional()
 }).strict();
 
 const avatarSchema = z.object({
