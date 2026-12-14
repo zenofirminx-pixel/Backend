@@ -548,8 +548,42 @@ export async function sendMessage(uid, otherUid, {
 }
 export async function listNotifications(uid, limit = 50) {
   requireFirebase();
-  const snap = await db.collection('users').doc(uid).collection('notifications').orderBy('createdAt', 'desc').limit(Math.min(Math.max(Number(limit) || 50, 1), 100)).get();
-  return snap.docs.map(doc => ({ id: doc.id, ...doc.data(), createdAt: dateValue(doc.data().createdAt) }));
+  const snap = await db.collection('users').doc(uid).collection('notifications')
+    .orderBy('createdAt', 'desc')
+    .limit(Math.min(Math.max(Number(limit) || 50, 1), 100)).get();
+
+  return Promise.all(snap.docs.map(async doc => {
+    const data = doc.data();
+    const actorUid = data.actorUid || '';
+    let actor = null;
+
+    if (actorUid) {
+      try {
+        const [user, avatarSnap] = await Promise.all([
+          requireUser(actorUid),
+          db.collection('avatars').doc(actorUid).get()
+        ]);
+        const avatar = avatarSnap.exists ? avatarSnap.data() : {};
+        const photoURL = avatar.data
+          ? `data:${avatar.contentType || 'image/webp'};base64,${avatar.data}`
+          : user.photoURL || '';
+        actor = cleanUser(actorUid, { ...user, photoURL });
+      } catch {
+        actor = cleanUser(actorUid, {});
+      }
+    }
+
+    const actorName = actor
+      ? [actor.firstName, actor.lastName].filter(Boolean).join(' ') || actor.username || 'Utilisateur Pal'
+      : '';
+
+    return {
+      id: doc.id,
+      ...data,
+      ...(actor ? { actor, actorName, actorUsername: actor.username } : {}),
+      createdAt: dateValue(data.createdAt)
+    };
+  }));
 }
 export async function markNotificationRead(uid, notificationId) {
   requireFirebase();
