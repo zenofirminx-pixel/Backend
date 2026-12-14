@@ -24,6 +24,11 @@ export const env = Object.freeze({
   smtpPassword: process.env.SMTP_PASSWORD || '',
   mailFrom: process.env.MAIL_FROM || '',
   totpEncryptionKey: process.env.TOTP_ENCRYPTION_KEY || '',
+  openrouterApiKeys: [...new Set([
+    ...Array.from({ length: 10 }, (_, i) => process.env[`OPENROUTER_API_KEY_${i + 1}`] || ''),
+    process.env.OPENROUTER_API_KEY || '',
+    process.env.OPENAI_API_KEY || ''
+  ].map((key) => key.trim()).filter(Boolean))],
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
   translationApiKey: process.env.TRANSLATION_API_KEY || process.env.OPENAI_API_KEY || '',

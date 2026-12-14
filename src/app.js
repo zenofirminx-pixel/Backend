@@ -30,7 +30,6 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Accept', 'X-CSRF-Token'],
   maxAge: 86400
 }));
-app.use(express.json({ limit: '700kb', strict: true }));
 app.use(cookieParser());
 app.use(rateLimit({
   windowMs: env.rateLimitWindowMs, limit: env.rateLimitMaxRequests,
@@ -40,7 +39,6 @@ app.use(rateLimit({
 app.get('/api/health', (_req, res) => success(res, {
   service: 'Pal API', status: 'ok', timestamp: new Date().toISOString()
 }));
-app.use('/api/auth', authRoutes);
 const assistantLimiter = rateLimit({
   windowMs: 60_000, limit: env.assistantRateLimitMax,
   standardHeaders: 'draft-7', legacyHeaders: false,
@@ -57,9 +55,17 @@ const translationLimiter = rateLimit({
     message: 'Limite de traductions atteinte. Réessayez dans une minute.'
   }
 });
+app.use(
+  '/api/assistant',
+  requireAuth,
+  assistantLimiter,
+  express.json({ limit: '5mb', strict: true }),
+  assistantRoutes
+);
+app.use(express.json({ limit: '700kb', strict: true }));
+app.use('/api/auth', authRoutes);
 app.use('/api/social', requireAuth, requireVerifiedEmail, socialRoutes);
 app.use('/api/profile', requireAuth, profileRoutes);
-app.use('/api/assistant', requireAuth, assistantLimiter, assistantRoutes);
 app.use('/api/translation', requireAuth, requireVerifiedEmail, translationLimiter, translationRoutes);
 app.use(notFound);
 app.use(errorHandler);
