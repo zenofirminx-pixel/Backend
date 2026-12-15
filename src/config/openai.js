@@ -9,21 +9,51 @@ function getClient(apiKey) {
       apiKey,
       baseURL: 'https://openrouter.ai/api/v1',
       timeout: 45000,
-      maxRetries: 1
+      maxRetries: 0
     }));
   }
 
   return clients.get(apiKey);
 }
 
+function createConfigError() {
+  const error = new Error('Le service IA Sora n’est pas encore configuré.');
+  error.status = 503;
+  error.code = 'OPENAI_NOT_CONFIGURED';
+  return error;
+}
+
+function shouldTryNextKey(error) {
+  const status = Number(error?.status || error?.statusCode);
+
+  if ([401, 402, 403, 408, 429].includes(status)) {
+    return true;
+  }
+
+  if (status >= 500 && status <= 599) {
+    return true;
+  }
+
+  const code = String(error?.code || '').toUpperCase();
+
+  return [
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'ECONNABORTED',
+    'EAI_AGAIN',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_HEADERS_TIMEOUT',
+    'API_CONNECTION_ERROR',
+    'API_TIMEOUT'
+  ].includes(code);
+}
+
 export function getOpenAI() {
   const apiKey = env.openrouterApiKeys[0];
 
   if (!apiKey) {
-    const error = new Error('Le service IA Pal n’est pas encore configuré.');
-    error.status = 503;
-    error.code = 'OPENAI_NOT_CONFIGURED';
-    throw error;
+    throw createConfigError();
   }
 
   return getClient(apiKey);
@@ -33,19 +63,25 @@ export async function createChatCompletionWithFallback(params) {
   const keys = env.openrouterApiKeys;
 
   if (!keys.length) {
-    const error = new Error('Le service IA Pal n’est pas encore configuré.');
-    error.status = 503;
-    error.code = 'OPENAI_NOT_CONFIGURED';
-    throw error;
+    throw createConfigError();
   }
+
+  let lastError;
 
   for (let index = 0; index < keys.length; index += 1) {
     try {
-      return await getClient(keys[index]).chat.completions.create(params);
+      return await getClient(keys[index])
+        .chat.completions.create(params);
     } catch (error) {
-      if (error?.status !== 401 || index === keys.length - 1) {
+      lastError = error;
+
+      const hasNextKey = index < keys.length - 1;
+
+      if (!hasNextKey || !shouldTryNextKey(error)) {
         throw error;
       }
     }
   }
+
+  throw lastError || createConfigError();
 }
