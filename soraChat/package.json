@@ -19,5 +19,10 @@
   "scripts": {
     "start": "node api/index.js",
     "check": "find . -name '*.js' -print0 | xargs -0 -n1 node --check"
+  },
+  "overrides": {
+    "jwks-rsa": {
+      "jose": "4.15.9"
+    }
   }
 }
