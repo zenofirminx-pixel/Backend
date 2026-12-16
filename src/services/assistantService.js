@@ -374,14 +374,14 @@ export async function getConversationHistory(uid) {
 
   const messages = sortMessagesChronologically(snap.docs);
 
-  const bucket = env.firebaseStorageBucket
-    ? storage.bucket(env.firebaseStorageBucket)
-    : storage.bucket();
-
   const enrichedMessages = await Promise.all(messages.map(async (message) => {
     if (!message.attachment?.storagePath) return message;
 
     try {
+      const bucket = env.firebaseStorageBucket
+        ? storage.bucket(env.firebaseStorageBucket)
+        : storage.bucket();
+
       const [url] = await bucket.file(message.attachment.storagePath)
         .getSignedUrl({
           action: 'read',
