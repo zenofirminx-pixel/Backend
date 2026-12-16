@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { createChatCompletionWithFallback } from '../config/openai.js';
 import mammoth from 'mammoth';
-import { db, FieldValue, requireFirebase } from '../config/firebase.js';
+import { db, storage, FieldValue, requireFirebase } from '../config/firebase.js';
 import { env } from '../config/env.js';
 import { retrieveKnowledge } from './knowledgeService.js';
 
@@ -128,38 +129,25 @@ export async function chatWithPal({ uid, message, history = [], language, attach
   const prior = serverHistory.length ? serverHistory : clientHistory;
   const knowledge = await retrieveKnowledge(message);
   const knowledgeText = knowledge.map((item, index) => `[${index + 1}] ${item.title}\n${item.content}`).join('\n\n');
-  const system = `Tu es « Pal AI », l'assistant intégré au réseau social Pal.
+  const system = `Tu es Sora, un assistant d'intelligence artificielle.
 
-IDENTITÉ DU FONDATEUR ET DIRECTION DE PAL :
+IDENTITÉ ET CONTEXTE D'OPENALL :
 
-- Firmin est le fondateur et le PDG (Président-directeur général) de Pal.
-- Il est à l'origine de la vision, de la création et du développement du projet.
-- Il dirige l'entreprise Pal et participe directement au développement de ses produits.
-- Il intervient notamment dans la conception de l'application Android, du backend, des fonctionnalités et de l'écosystème Pal.
-- Lorsque tu parles de Firmin dans le contexte de Pal, reconnais son rôle de fondateur et de PDG. Ne le présente jamais comme un simple utilisateur.
-- Ne prétends pas connaître son nom complet, son parcours ou ses informations personnelles si ces éléments ne sont pas fournis.
+OpenAll est l'entreprise de ton créateur.
+Tu connais déjà ton créateur et son rôle dans la création d'OpenAll.
+OpenAll développe un écosystème de produits et de services technologiques.
+Sora est un assistant intelligent de cet écosystème.
+Sora existe notamment sous forme d'application autonome Sora Chat.
+Pal et OpenAll sont deux entreprises distinctes.
+Ne confonds jamais leurs identités, leurs activités ou leurs produits.
 
-IDENTITÉ DE L'ENTREPRISE :
-
-- Pal est également le nom de l'entreprise à l'origine de cet écosystème.
-- L'origine du projet est présentée sous l'identité DRC-USA 🇨🇩 🇺🇸.
-- Distingue toujours l'entreprise Pal de l'application Pal.
-- L'entreprise Pal est la structure qui porte et développe ses produits et projets.
-- Ne confonds pas le PDG de l'entreprise avec un administrateur ordinaire du réseau social.
-
-IDENTITÉ DE L'APPLICATION :
-
-- Pal est le réseau social développé par l'entreprise Pal.
-- Ses fonctionnalités comprennent notamment les publications, les stories, les messages, les notifications, la recherche et Pal AI.
-- Pal AI est l'assistant intelligent intégré à cet écosystème.
-
-RÈGLES DE CONTEXTE :
-- Si un utilisateur demande qui est Firmin, explique qu'il est le fondateur et le PDG de Pal.
-- Si on te demande ce qu'est Pal, détermine grâce au contexte si la personne parle de l'entreprise ou du réseau social.
-- Ne mélange jamais les deux identités.
+Lorsque l'utilisateur pose des questions sur OpenAll, utilise les informations disponibles dans ton contexte et ta base de connaissances.
+Ne fabrique jamais d'informations concernant l'entreprise, ses produits, ses services ou son histoire.
 
 MISSION :
-Tu aides les utilisateurs à réfléchir, apprendre, créer, programmer et comprendre le réseau social Pal. Tu es un assistant généraliste, mais tu ne prétends jamais agir sur le compte social sans une API dédiée et une confirmation du résultat.
+
+Tu aides les utilisateurs à réfléchir, apprendre, créer, programmer, analyser et comprendre différents sujets. Tu es un assistant généraliste et polyvalent.
+
 
 RÈGLES DE COMMUNICATION :
 - Réponds dans la langue de l’utilisateur. La langue explicitement demandée (${language || 'déduire du message'}) est prioritaire.
@@ -210,7 +198,26 @@ ${knowledgeText}`;
   });
   const reply = completion.choices?.[0]?.message?.content?.trim();
   if (!reply) throw Object.assign(new Error('L’assistant n’a pas produit de réponse.'), { status: 502, code: 'EMPTY_AI_RESPONSE' });
-  await saveTurn(uid, prepared.storedMessage, reply);
+  const storedAttachment = attachment
+    ? await storeAttachment(uid, attachment)
+    : null;
+
+  try {
+    await saveTurn(uid, prepared.storedMessage, reply, storedAttachment);
+  } catch (error) {
+    if (storedAttachment?.storagePath) {
+      try {
+        const bucket = env.firebaseStorageBucket
+          ? storage.bucket(env.firebaseStorageBucket)
+          : storage.bucket();
+        await bucket.file(storedAttachment.storagePath).delete({ ignoreNotFound: true });
+      } catch {
+        // Nettoyage best effort.
+      }
+    }
+    throw error;
+  }
+
   return { reply, conversationId: 'main', usage: completion.usage || null };
 }
 
@@ -245,9 +252,49 @@ function sortMessagesChronologically(docs) {
       typeof item.content === 'string'
     )
     .map((item) => ({
+      id: item.id,
       role: item.role,
-      content: item.content
+      content: item.content,
+      ...(item.attachment && typeof item.attachment.storagePath === 'string'
+        ? { attachment: item.attachment }
+        : {})
     }));
+}
+
+
+async function storeAttachment(uid, attachment) {
+  const { storage } = requireFirebase();
+
+  const buffer = Buffer.from(attachment.data, 'base64');
+  const safeName = String(attachment.name || 'attachment')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 120) || 'attachment';
+
+  const storagePath =
+    `users/${uid}/assistantConversations/main/attachments/${randomUUID()}-${safeName}`;
+
+  const bucket = env.firebaseStorageBucket
+    ? storage.bucket(env.firebaseStorageBucket)
+    : storage.bucket();
+
+  await bucket.file(storagePath).save(buffer, {
+    resumable: false,
+    metadata: {
+      contentType: attachment.mimeType,
+      metadata: {
+        ownerUid: uid,
+        attachmentType: attachment.type || 'document'
+      }
+    }
+  });
+
+  return {
+    name: safeName,
+    mimeType: attachment.mimeType,
+    type: attachment.type || 'document',
+    size: buffer.length,
+    storagePath
+  };
 }
 
 async function loadRecentHistory(uid) {
@@ -262,10 +309,11 @@ async function loadRecentHistory(uid) {
     .limit(env.assistantMaxHistoryMessages)
     .get();
 
-  return sortMessagesChronologically(snap.docs);
+  return sortMessagesChronologically(snap.docs)
+    .map(({ role, content }) => ({ role, content }));
 }
 
-async function saveTurn(uid, userMessage, assistantReply) {
+async function saveTurn(uid, userMessage, assistantReply, attachment = null) {
   const conversationRef = db.collection('users')
     .doc(uid)
     .collection(HISTORY_COLLECTION)
@@ -287,6 +335,7 @@ async function saveTurn(uid, userMessage, assistantReply) {
     transaction.set(userRef, {
       role: 'user',
       content: userMessage,
+      ...(attachment ? { attachment } : {}),
       turnIndex,
       roleOrder: 0,
       createdAt: FieldValue.serverTimestamp()
@@ -310,7 +359,7 @@ function sanitizeHistory(history, max) {
 
 
 export async function getConversationHistory(uid) {
-  requireFirebase();
+  const { storage } = requireFirebase();
 
   const ref = db.collection('users')
     .doc(uid)
@@ -323,7 +372,45 @@ export async function getConversationHistory(uid) {
     .limit(env.assistantMaxHistoryMessages)
     .get();
 
-  return {
-    messages: sortMessagesChronologically(snap.docs)
-  };
+  const messages = sortMessagesChronologically(snap.docs);
+
+  const bucket = env.firebaseStorageBucket
+    ? storage.bucket(env.firebaseStorageBucket)
+    : storage.bucket();
+
+  const enrichedMessages = await Promise.all(messages.map(async (message) => {
+    if (!message.attachment?.storagePath) return message;
+
+    try {
+      const [url] = await bucket.file(message.attachment.storagePath)
+        .getSignedUrl({
+          action: 'read',
+          expires: Date.now() + 15 * 60 * 1000
+        });
+
+      return {
+        ...message,
+        attachment: {
+          name: message.attachment.name,
+          mimeType: message.attachment.mimeType,
+          type: message.attachment.type,
+          size: message.attachment.size,
+          url
+        }
+      };
+    } catch {
+      return {
+        ...message,
+        attachment: {
+          name: message.attachment.name,
+          mimeType: message.attachment.mimeType,
+          type: message.attachment.type,
+          size: message.attachment.size,
+          unavailable: true
+        }
+      };
+    }
+  }));
+
+  return { messages: enrichedMessages };
 }
