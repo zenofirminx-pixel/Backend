@@ -7,6 +7,7 @@ import chatRoutes from "./routes/chatRoutes.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 
 const app = express();
+app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(cors({
