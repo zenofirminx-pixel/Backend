@@ -1,69 +1,61 @@
-import OpenAI from "openai";
-import { env } from "./env.js";
+import { env } from './env.js';
 
-const clients = new Map();
-
-function getClient(apiKey) {
-  if (!clients.has(apiKey)) {
-    clients.set(apiKey, new OpenAI({
-      apiKey,
-      baseURL: "https://openrouter.ai/api/v1",
-      timeout: 45000,
-      maxRetries: 0
-    }));
-  }
-
-  return clients.get(apiKey);
-}
-
-function createConfigError() {
-  const error = new Error("Le service IA SoraChat n'est pas configuré.");
-  error.status = 503;
-  error.code = "SORACHAT_AI_NOT_CONFIGURED";
-  return error;
-}
-
-function shouldTryNextKey(error) {
-  const status = Number(error?.status || error?.statusCode);
-
-  if ([401, 402, 403, 408, 429].includes(status)) return true;
-  if (status >= 500 && status <= 599) return true;
-
-  const code = String(error?.code || "").toUpperCase();
-
-  return [
-    "ECONNRESET",
-    "ECONNREFUSED",
-    "ETIMEDOUT",
-    "ECONNABORTED",
-    "EAI_AGAIN",
-    "UND_ERR_CONNECT_TIMEOUT",
-    "UND_ERR_HEADERS_TIMEOUT",
-    "API_CONNECTION_ERROR",
-    "API_TIMEOUT"
-  ].includes(code);
+function gatewayError(message, status, code) {
+  return Object.assign(new Error(message), {
+    status,
+    code
+  });
 }
 
 export async function createSoraCompletion(params) {
-  const keys = env.openrouterApiKeys;
-
-  if (!keys.length) throw createConfigError();
-
-  let lastError;
-
-  for (let index = 0; index < keys.length; index += 1) {
-    try {
-      return await getClient(keys[index]).chat.completions.create(params);
-    } catch (error) {
-      lastError = error;
-
-      const hasNextKey = index < keys.length - 1;
-
-      if (!hasNextKey || !shouldTryNextKey(error)) {
-        throw error;
-      }
-    }
+  if (!env.palSoraGatewayUrl || !env.palSoraGatewaySecret) {
+    throw gatewayError(
+      'The Pal AI gateway is not configured.',
+      503,
+      'SORA_GATEWAY_NOT_CONFIGURED'
+    );
   }
 
-  throw lastError || createConfigError();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 50000);
+
+  try {
+    const response = await fetch(env.palSoraGatewayUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.palSoraGatewaySecret}`
+      },
+      body: JSON.stringify({
+        messages: params.messages,
+        max_tokens: params.max_tokens,
+        temperature: params.temperature
+      }),
+      signal: controller.signal
+    });
+
+    const result = await response.json().catch(() => null);
+
+    if (!response.ok || !result?.completion) {
+      throw gatewayError(
+        result?.message || result?.error || 'Pal AI gateway request failed.',
+        response.status || 502,
+        result?.code || 'SORA_GATEWAY_ERROR'
+      );
+    }
+
+    return result.completion;
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw gatewayError(
+        'Pal AI gateway timed out.',
+        504,
+        'SORA_GATEWAY_TIMEOUT'
+      );
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }

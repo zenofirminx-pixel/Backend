@@ -29,6 +29,7 @@ export const env = Object.freeze({
     process.env.OPENROUTER_API_KEY || '',
     process.env.OPENAI_API_KEY || ''
   ].map((key) => key.trim()).filter(Boolean))],
+  soraGatewaySecret: process.env.SORACHAT_GATEWAY_SECRET || '',
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
   translationApiKey: process.env.TRANSLATION_API_KEY || process.env.OPENAI_API_KEY || '',

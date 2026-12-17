@@ -15,6 +15,7 @@ import assistantRoutes from './routes/assistantRoutes.js';
 import profileRoutes from './routes/profileRoutes.js';
 import socialRoutes from './routes/socialRoutes.js';
 import translationRoutes from './routes/translationRoutes.js';
+import { handleSoraGateway } from './services/SoraGateway.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -44,6 +45,18 @@ const assistantLimiter = rateLimit({
   standardHeaders: 'draft-7', legacyHeaders: false,
   message: { success: false, code: 'ASSISTANT_RATE_LIMITED', message: 'Limite de messages atteinte. Réessayez dans une minute.' }
 });
+const soraGatewayLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    code: 'SORA_GATEWAY_RATE_LIMITED',
+    message: 'Limite de requêtes Sora atteinte.'
+  }
+});
+
 const translationLimiter = rateLimit({
   windowMs: 60_000,
   limit: 10,
@@ -61,6 +74,18 @@ app.use(
   assistantLimiter,
   express.json({ limit: '5mb', strict: true }),
   assistantRoutes
+);
+app.post(
+  '/api/internal/sora/chat',
+  soraGatewayLimiter,
+  express.json({ limit: '5mb', strict: true }),
+  async (req, res, next) => {
+    try {
+      await handleSoraGateway(req, res);
+    } catch (error) {
+      next(error);
+    }
+  }
 );
 app.use(express.json({ limit: '700kb', strict: true }));
 app.use('/api/auth', authRoutes);

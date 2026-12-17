@@ -2,6 +2,7 @@ import { db, FieldValue, requireFirebase } from "../config/firebase.js";
 import { createSoraCompletion } from "../config/openrouter.js";
 import { env } from "../config/env.js";
 import mammoth from "mammoth";
+import { randomUUID } from "node:crypto";
 
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
 const MAX_TEXT_CHARS = 18000;
@@ -79,7 +80,6 @@ export async function sendMessage({ uid, conversationId, message, history, langu
     "Use valid Markdown for headings, lists, tables, code fences, and LaTeX for mathematical expressions."
   ].join("\n");
   const completion = await createSoraCompletion({
-    model: env.model,
     messages: [{ role: "system", content: system }, ...prior, { role: "user", content: prepared.aiContent }],
     max_tokens: env.maxOutputTokens,
     temperature: 0.4
@@ -96,8 +96,22 @@ export async function sendMessage({ uid, conversationId, message, history, langu
     }, { merge: true });
     const userDoc = messagesRef(uid, id).doc();
     const assistantDoc = messagesRef(uid, id).doc();
-    tx.set(userDoc, { role: "user", content: prepared.savedContent, createdAt: now });
-    tx.set(assistantDoc, { role: "assistant", content: reply, createdAt: now });
+    const ephemeral = conversation.exists &&
+      conversation.data().ephemeralEnabled === true;
+    const expiresAt = ephemeral
+      ? new Date(Date.now() + 24 * 60 * 60 * 1000)
+      : null;
+
+    const userData = { role: "user", content: prepared.savedContent, createdAt: now };
+    const assistantData = { role: "assistant", content: reply, createdAt: now };
+
+    if (expiresAt) {
+      userData.expiresAt = expiresAt;
+      assistantData.expiresAt = expiresAt;
+    }
+
+    tx.set(userDoc, userData);
+    tx.set(assistantDoc, assistantData);
   });
   return { conversationId: id, reply, usage: completion.usage || null };
 }
@@ -114,6 +128,195 @@ export async function getMessages(uid, id) {
   const ref = conversationRef(uid, id);
   const owner = await ref.get();
   if (!owner.exists) return null;
-  const snap = await messagesRef(uid, id).orderBy("createdAt", "asc").limit(200).get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const snap = await messagesRef(uid, id).orderBy("createdAt", "asc").limit(500).get();
+  const now = Date.now();
+
+  return snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((message) => {
+      if (!message.expiresAt) return true;
+      const expiration = message.expiresAt.toDate
+        ? message.expiresAt.toDate().getTime()
+        : new Date(message.expiresAt).getTime();
+      return Number.isFinite(expiration) && expiration > now;
+    });
+}
+
+
+function validateConversationId(id) {
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(id || "")) {
+    throw Object.assign(new Error("Invalid conversation ID."), { status: 400 });
+  }
+}
+
+export async function createBranch(uid, id) {
+  requireFirebase();
+  validateConversationId(id);
+
+  const sourceRef = conversationRef(uid, id);
+  const source = await sourceRef.get();
+
+  if (!source.exists) return null;
+
+  const sourceMessages = await messagesRef(uid, id)
+    .orderBy("createdAt", "asc").limit(200).get();
+
+  const branchId = db.collection("_soraIds").doc().id;
+  const branchRef = conversationRef(uid, branchId);
+  const now = FieldValue.serverTimestamp();
+
+  const batch = db.batch();
+  const original = source.data();
+
+  batch.set(branchRef, {
+    id: branchId,
+    title: `Branche de ${original.title || "Conversation"}`.slice(0, 72),
+    parentConversationId: id,
+    ephemeralEnabled: original.ephemeralEnabled === true,
+    createdAt: now,
+    updatedAt: now
+  });
+
+  for (const doc of sourceMessages.docs) {
+    const data = doc.data();
+
+    if (data.expiresAt) {
+      const expiration = data.expiresAt.toDate
+        ? data.expiresAt.toDate().getTime()
+        : new Date(data.expiresAt).getTime();
+
+      if (expiration <= Date.now()) continue;
+    }
+
+    const copy = { ...data };
+    delete copy.createdAt;
+    copy.createdAt = now;
+
+    batch.set(messagesRef(uid, branchId).doc(), copy);
+  }
+
+  await batch.commit();
+
+  return {
+    conversationId: branchId,
+    id: branchId,
+    title: `Branche de ${original.title || "Conversation"}`
+  };
+}
+
+export async function setConversationEphemeral(uid, id, enabled) {
+  requireFirebase();
+  validateConversationId(id);
+
+  const ref = conversationRef(uid, id);
+  const snap = await ref.get();
+
+  if (!snap.exists) return false;
+
+  await ref.update({
+    ephemeralEnabled: enabled,
+    updatedAt: FieldValue.serverTimestamp()
+  });
+
+  return true;
+}
+
+export async function searchConversation(uid, id, query) {
+  requireFirebase();
+  validateConversationId(id);
+
+  const ref = conversationRef(uid, id);
+  const owner = await ref.get();
+
+  if (!owner.exists) return null;
+
+  const term = String(query || "").trim().toLocaleLowerCase();
+
+  if (!term) {
+    throw Object.assign(new Error("Search query is required."), { status: 400 });
+  }
+
+  if (term.length > 200) {
+    throw Object.assign(new Error("Search query is too long."), { status: 400 });
+  }
+
+  const snap = await messagesRef(uid, id)
+    .orderBy("createdAt", "asc").limit(500).get();
+
+  const now = Date.now();
+
+  const results = snap.docs
+    .map((doc) => ({ id: doc.id, ...doc.data() }))
+    .filter((message) => {
+      if (message.expiresAt) {
+        const expiration = message.expiresAt.toDate
+          ? message.expiresAt.toDate().getTime()
+          : new Date(message.expiresAt).getTime();
+
+        if (!Number.isFinite(expiration) || expiration <= now) return false;
+      }
+
+      return typeof message.content === "string" &&
+        message.content.toLocaleLowerCase().includes(term);
+    });
+
+  return results;
+}
+
+export async function deleteConversation(uid, id) {
+  requireFirebase();
+  validateConversationId(id);
+
+  const ref = conversationRef(uid, id);
+  const snap = await ref.get();
+
+  if (!snap.exists) return false;
+
+  await db.recursiveDelete(ref);
+  return true;
+}
+
+export async function createConversationShare(uid, id) {
+  requireFirebase();
+  validateConversationId(id);
+
+  const ref = conversationRef(uid, id);
+  const snap = await ref.get();
+
+  if (!snap.exists) return null;
+
+  const token = randomUUID().replaceAll("-", "");
+  const shareRef = db.collection("soraChatShares").doc(token);
+
+  await shareRef.set({
+    token,
+    uid,
+    conversationId: id,
+    createdAt: FieldValue.serverTimestamp()
+  });
+
+  return {
+    shareUrl: `https://sorachat-two.vercel.app/api/sora/shared/${token}`
+  };
+}
+
+export async function getSharedConversation(token) {
+  requireFirebase();
+
+  if (!/^[a-f0-9]{32}$/.test(token || "")) return null;
+
+  const share = await db.collection("soraChatShares").doc(token).get();
+  if (!share.exists) return null;
+
+  const data = share.data();
+  const conversation = await conversationRef(data.uid, data.conversationId).get();
+
+  if (!conversation.exists) return null;
+
+  const messages = await getMessages(data.uid, data.conversationId);
+
+  return {
+    title: conversation.data().title || "Conversation Sora",
+    messages
+  };
 }

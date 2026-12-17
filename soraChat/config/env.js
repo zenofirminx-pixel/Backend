@@ -13,16 +13,12 @@ export const env = Object.freeze({
     process.env.SORACHAT_FIREBASE_SERVICE_ACCOUNT_KEY_BASE64 || "",
   firebaseProjectId: process.env.SORACHAT_FIREBASE_PROJECT_ID || "",
 
-  // Même pool de clés OpenRouter que Pal Messenger
-  openrouterApiKeys: [...new Set([
-    ...Array.from({ length: 10 }, (_, i) =>
-      process.env[`OPENROUTER_API_KEY_${i + 1}`] || ""
-    ),
-    process.env.OPENROUTER_API_KEY || "",
-    process.env.OPENAI_API_KEY || ""
-  ].map((v) => v.trim()).filter(Boolean))],
-
-  model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+  // Passerelle OpenRouter hébergée dans le backend Pal
+  palSoraGatewayUrl:
+    process.env.PAL_SORACHAT_GATEWAY_URL ||
+    "https://pal-backend.vercel.app/api/internal/sora/chat",
+  palSoraGatewaySecret:
+    process.env.PAL_SORACHAT_GATEWAY_SECRET || "",
 
   maxOutputTokens: positiveInt(process.env.SORACHAT_MAX_OUTPUT_TOKENS, 1200),
   maxMessageChars: positiveInt(process.env.SORACHAT_MAX_MESSAGE_CHARS, 6000),
