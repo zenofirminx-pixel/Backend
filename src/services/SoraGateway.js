@@ -45,7 +45,16 @@ export async function handleSoraGateway(req, res) {
   const match = authorization.match(/^Bearer\s+(.+)$/i);
   const suppliedSecret = match ? match[1] : '';
 
-  if (!verifyGatewaySecret(suppliedSecret)) {
+  const secretMatches = verifyGatewaySecret(suppliedSecret);
+
+  console.info('[Sora Gateway auth diagnostic]', {
+    expectedSecretConfigured: Boolean(env.soraGatewaySecret),
+    authorizationHeaderPresent: Boolean(authorization),
+    bearerTokenPresent: Boolean(suppliedSecret),
+    secretMatches
+  });
+
+  if (!secretMatches) {
     throw unauthorized();
   }
 
