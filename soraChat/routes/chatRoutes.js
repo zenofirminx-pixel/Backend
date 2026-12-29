@@ -17,7 +17,7 @@ import { env } from "../config/env.js";
 const router = Router();
 
 const attachment = z.object({
-  name: z.string().trim().min(1).max(180).regex(/^[^\\x00-\\x1f/\\\\]+$/),
+  name: z.string().trim().min(1).max(180).regex(/^[^\x00-\x1F\/\\]+$/),
   mimeType: z.enum([
     "image/jpeg",
     "application/pdf",
