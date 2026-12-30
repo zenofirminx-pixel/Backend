@@ -121,7 +121,35 @@ async function prepareAttachment(message, attachment) {
   };
 }
 
-export async function chatWithPal({ uid, message, history = [], language, attachment }) {
+// Lit la réponse du modèle morceau par morceau et transmet chaque morceau.
+async function streamReply(params, onDelta) {
+  // Reste sous la limite de 60 s de la fonction Vercel.
+  const signal = AbortSignal.timeout(50000);
+  const stream = await createChatCompletionWithFallback(
+    { ...params, stream: true },
+    { signal }
+  );
+  let reply = '';
+  let finished = false;
+
+  for await (const chunk of stream) {
+    const choice = chunk.choices?.[0];
+    if (chunk.error || choice?.finish_reason === 'error') break;
+    if (choice?.delta?.content) {
+      reply += choice.delta.content;
+      onDelta(choice.delta.content);
+    }
+    if (choice?.finish_reason) finished = true;
+  }
+
+  if (!finished) {
+    throw Object.assign(new Error('La réponse a été interrompue.'), { status: 502, code: 'STREAM_INTERRUPTED' });
+  }
+
+  return reply;
+}
+
+export async function chatWithPal({ uid, message, history = [], language, attachment }, { onDelta } = {}) {
   requireFirebase();
   const prepared = await prepareAttachment(message, attachment);
   const serverHistory = await loadRecentHistory(uid);
@@ -222,7 +250,7 @@ FORMATAGE MATHÉMATIQUE :
 
 CONTEXTE ET BASE DE CONNAISSANCES :
 ${knowledgeText}`;
-  const completion = await createChatCompletionWithFallback({
+  const params = {
     model: env.openaiModel,
     messages: [
       { role: 'system', content: system },
@@ -231,8 +259,16 @@ ${knowledgeText}`;
     ],
     max_tokens: env.openaiMaxOutputTokens,
     temperature: 0.35
-  });
-  const reply = completion.choices?.[0]?.message?.content?.trim();
+  };
+  // Avec onDelta, chaque morceau est transmis dès son arrivée.
+  let completion = null;
+  let reply;
+  if (onDelta) {
+    reply = (await streamReply(params, onDelta)).trim();
+  } else {
+    completion = await createChatCompletionWithFallback(params);
+    reply = completion.choices?.[0]?.message?.content?.trim();
+  }
   if (!reply) throw Object.assign(new Error('L’assistant n’a pas produit de réponse.'), { status: 502, code: 'EMPTY_AI_RESPONSE' });
   const storedAttachment = attachment
     ? await storeAttachment(uid, attachment)
@@ -254,7 +290,7 @@ ${knowledgeText}`;
     throw error;
   }
 
-  return { reply, conversationId: 'main', usage: completion.usage || null };
+  return { reply, conversationId: 'main', usage: completion?.usage || null };
 }
 
 function messageTime(value) {

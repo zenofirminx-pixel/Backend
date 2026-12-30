@@ -18,7 +18,8 @@ const messageSchema = z.object({
 const gatewaySchema = z.object({
   messages: z.array(messageSchema).min(1).max(24),
   max_tokens: z.number().int().min(1).max(4000),
-  temperature: z.number().min(0).max(1.5)
+  temperature: z.number().min(0).max(1.5),
+  stream: z.boolean().optional()
 }).strict();
 
 function unauthorized() {
@@ -38,6 +39,48 @@ function verifyGatewaySecret(value) {
 
   return receivedBuffer.length === expectedBuffer.length &&
     timingSafeEqual(receivedBuffer, expectedBuffer);
+}
+
+// Envoie la réponse morceau par morceau (Server-Sent Events).
+async function streamCompletion(res, params) {
+  // Une erreur ici (clé, quota...) reste une réponse JSON normale.
+  const completion = await createChatCompletionWithFallback({
+    model: env.openaiModel,
+    ...params,
+    stream: true
+  });
+
+  // Arrête la génération si le client se déconnecte.
+  let clientGone = false;
+  res.on('close', () => {
+    if (res.writableEnded) return;
+    clientGone = true;
+    completion.controller.abort();
+  });
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'X-Accel-Buffering': 'no'
+  });
+  const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+
+  try {
+    let finished = false;
+    for await (const chunk of completion) {
+      const choice = chunk.choices?.[0];
+      if (chunk.error || choice?.finish_reason === 'error') throw new Error('Stream error');
+      if (choice?.delta?.content) send({ delta: choice.delta.content });
+      if (choice?.finish_reason) finished = true;
+    }
+    if (!finished) throw new Error('Stream interrupted');
+    send({ done: true });
+  } catch (error) {
+    console.error('[Sora Gateway stream]', error.message);
+    if (!clientGone) send({ error: 'La génération a été interrompue.' });
+  }
+
+  res.end();
 }
 
 export async function handleSoraGateway(req, res) {
@@ -67,7 +110,11 @@ export async function handleSoraGateway(req, res) {
     });
   }
 
-  const { messages, max_tokens, temperature } = validation.data;
+  const { messages, max_tokens, temperature, stream } = validation.data;
+
+  if (stream) {
+    return streamCompletion(res, { messages, max_tokens, temperature });
+  }
 
   const completion = await createChatCompletionWithFallback({
     model: env.openaiModel,

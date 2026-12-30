@@ -13,6 +13,7 @@ import {
 } from "../controllers/chatController.js";
 import { requireUser } from "../middleware/auth.js";
 import { env } from "../config/env.js";
+import { sendMessage } from "../services/chatService.js";
 
 const router = Router();
 
@@ -43,6 +44,32 @@ router.get("/shared/:token", sharedConversation);
 
 router.use(requireUser);
 
+async function streamChat(uid, data, res, next) {
+  const send = (event) => {
+    if (res.destroyed) return;
+    if (!res.headersSent) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no"
+      });
+    }
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+
+  try {
+    const result = await sendMessage({ uid, ...data }, { onDelta: (delta) => send({ delta }) });
+    send({ done: true, conversationId: result.conversationId, reply: result.reply });
+    res.end();
+  } catch (error) {
+    // Rien n'a encore été envoyé : réponse d'erreur habituelle.
+    if (!res.headersSent) return next(error);
+    console.error("[SoraChat stream]", error.message);
+    send({ error: "The answer was interrupted." });
+    res.end();
+  }
+}
+
 router.post("/chat", async (req, res, next) => {
   const parsed = body.safeParse(req.body);
 
@@ -51,6 +78,11 @@ router.post("/chat", async (req, res, next) => {
       error: "Invalid request.",
       details: parsed.error.flatten()
     });
+  }
+
+  // L'application demande le streaming avec cet en-tête.
+  if (req.headers.accept?.includes("text/event-stream")) {
+    return streamChat(req.user.uid, parsed.data, res, next);
   }
 
   return chat({ ...req, body: parsed.data }, res, next);

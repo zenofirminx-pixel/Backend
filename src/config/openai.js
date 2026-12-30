@@ -59,7 +59,7 @@ export function getOpenAI() {
   return getClient(apiKey);
 }
 
-export async function createChatCompletionWithFallback(params) {
+export async function createChatCompletionWithFallback(params, options) {
   const keys = env.openrouterApiKeys;
 
   if (!keys.length) {
@@ -71,7 +71,7 @@ export async function createChatCompletionWithFallback(params) {
   for (let index = 0; index < keys.length; index += 1) {
     try {
       return await getClient(keys[index])
-        .chat.completions.create(params);
+        .chat.completions.create(params, options);
     } catch (error) {
       lastError = error;
 
