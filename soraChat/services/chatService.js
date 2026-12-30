@@ -60,11 +60,13 @@ const conversationRef = (uid, id) =>
   db.collection("soraChatUsers").doc(uid).collection("conversations").doc(id);
 const messagesRef = (uid, id) => conversationRef(uid, id).collection("messages");
 
-export async function sendMessage({ uid, conversationId, message, history, language, attachment }, { onDelta } = {}) {
+export async function sendMessage({ uid, conversationId, message, history, language, attachment }, { onDelta, onStep } = {}) {
   requireFirebase();
   const id = conversationId || db.collection("_soraIds").doc().id;
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) throw Object.assign(new Error("Invalid conversation ID."), { status: 400 });
+  if (attachment) onStep?.("reading_file");
   const prepared = await prepareAttachment(message, attachment);
+  onStep?.("history");
   const snap = await messagesRef(uid, id).orderBy("createdAt", "desc").limit(env.maxHistoryMessages).get();
   const stored = snap.docs.reverse().map((d) => d.data())
     .filter((m) => ["user", "assistant"].includes(m.role) && typeof m.content === "string")
@@ -127,6 +129,7 @@ export async function sendMessage({ uid, conversationId, message, history, langu
   // Avec onDelta, chaque morceau est transmis dès son arrivée.
   let completion = null;
   let reply;
+  onStep?.("thinking");
   if (onDelta) {
     reply = (await streamSoraCompletion(params, { onDelta })).trim();
   } else {

@@ -44,7 +44,7 @@ router.get("/shared/:token", sharedConversation);
 
 router.use(requireUser);
 
-async function streamChat(uid, data, res, next) {
+async function streamChat(uid, data, res, next, withSteps) {
   const send = (event) => {
     if (res.destroyed) return;
     if (!res.headersSent) {
@@ -58,14 +58,19 @@ async function streamChat(uid, data, res, next) {
   };
 
   try {
-    const result = await sendMessage({ uid, ...data }, { onDelta: (delta) => send({ delta }) });
+    const result = await sendMessage({ uid, ...data }, {
+      onDelta: (delta) => send({ delta }),
+      // Les étapes ne sont envoyées qu'aux applications qui les demandent.
+      onStep: withSteps ? (status) => send({ status }) : undefined
+    });
     send({ done: true, conversationId: result.conversationId, reply: result.reply });
     res.end();
   } catch (error) {
     // Rien n'a encore été envoyé : réponse d'erreur habituelle.
     if (!res.headersSent) return next(error);
     console.error("[SoraChat stream]", error.message);
-    send({ error: "The answer was interrupted." });
+    // Les erreurs de saisie (pièce jointe...) gardent leur message.
+    send({ error: error.status === 400 ? error.message : "The answer was interrupted." });
     res.end();
   }
 }
@@ -82,7 +87,7 @@ router.post("/chat", async (req, res, next) => {
 
   // L'application demande le streaming avec cet en-tête.
   if (req.headers.accept?.includes("text/event-stream")) {
-    return streamChat(req.user.uid, parsed.data, res, next);
+    return streamChat(req.user.uid, parsed.data, res, next, req.headers["x-sora-steps"] === "1");
   }
 
   return chat({ ...req, body: parsed.data }, res, next);
