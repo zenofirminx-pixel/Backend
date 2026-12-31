@@ -60,6 +60,12 @@ const conversationRef = (uid, id) =>
   db.collection("soraChatUsers").doc(uid).collection("conversations").doc(id);
 const messagesRef = (uid, id) => conversationRef(uid, id).collection("messages");
 
+// La question et la réponse d'un même tour ont le même horodatage :
+// à égalité, la question de l'utilisateur passe en premier.
+const millis = (value) => value?.toMillis?.() ?? (value ? new Date(value).getTime() : 0);
+const byTurn = (a, b) => millis(a.createdAt) - millis(b.createdAt) ||
+  (a.role === "user" ? 0 : 1) - (b.role === "user" ? 0 : 1);
+
 export async function sendMessage({ uid, conversationId, message, history, language, attachment }, { onDelta, onStep } = {}) {
   requireFirebase();
   const id = conversationId || db.collection("_soraIds").doc().id;
@@ -68,7 +74,7 @@ export async function sendMessage({ uid, conversationId, message, history, langu
   const prepared = await prepareAttachment(message, attachment);
   onStep?.("history");
   const snap = await messagesRef(uid, id).orderBy("createdAt", "desc").limit(env.maxHistoryMessages).get();
-  const stored = snap.docs.reverse().map((d) => d.data())
+  const stored = snap.docs.map((d) => d.data()).sort(byTurn)
     .filter((m) => ["user", "assistant"].includes(m.role) && typeof m.content === "string")
     .map(({ role, content }) => ({ role, content }));
   const prior = stored.length ? stored : safeHistory(history);
@@ -184,6 +190,7 @@ export async function getMessages(uid, id) {
 
   return snap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
+    .sort(byTurn)
     .filter((message) => {
       if (!message.expiresAt) return true;
       const expiration = message.expiresAt.toDate
@@ -239,11 +246,8 @@ export async function createBranch(uid, id) {
       if (expiration <= Date.now()) continue;
     }
 
-    const copy = { ...data };
-    delete copy.createdAt;
-    copy.createdAt = now;
-
-    batch.set(messagesRef(uid, branchId).doc(), copy);
+    // Garde l'horodatage d'origine pour conserver l'ordre.
+    batch.set(messagesRef(uid, branchId).doc(), data);
   }
 
   await batch.commit();
@@ -298,6 +302,7 @@ export async function searchConversation(uid, id, query) {
 
   const results = snap.docs
     .map((doc) => ({ id: doc.id, ...doc.data() }))
+    .sort(byTurn)
     .filter((message) => {
       if (message.expiresAt) {
         const expiration = message.expiresAt.toDate
