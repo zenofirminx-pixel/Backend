@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
 const MAX_TEXT_CHARS = 18000;
+// Un document Firestore est limité à 1 Mio.
+const MAX_STORED_IMAGE_CHARS = 900_000;
 const safeHistory = (history) => (Array.isArray(history) ? history : [])
   .filter((m) => m && ["user", "assistant"].includes(m.role) &&
     typeof m.content === "string" && m.content.length > 0)
@@ -168,6 +170,13 @@ export async function sendMessage({ uid, conversationId, message, history, langu
       assistantData.expiresAt = expiresAt;
     }
 
+    // L'image est rangée à part pour garder l'historique léger.
+    if (attachment?.type === "image" && attachment.data.length <= MAX_STORED_IMAGE_CHARS) {
+      userData.imageId = userDoc.id;
+      tx.set(ref.collection("images").doc(userDoc.id), {
+        mimeType: attachment.mimeType, data: attachment.data, ...(expiresAt && { expiresAt })
+      });
+    }
     tx.set(userDoc, userData);
     tx.set(assistantDoc, assistantData);
   });
@@ -253,6 +262,14 @@ export async function createBranch(uid, id) {
 
   await batch.commit();
 
+  // Les images suivent la copie de la conversation.
+  for (const doc of sourceMessages.docs) {
+    const { imageId } = doc.data();
+    if (!imageId) continue;
+    const image = await sourceRef.collection("images").doc(imageId).get();
+    if (image.exists) await branchRef.collection("images").doc(imageId).set(image.data());
+  }
+
   return {
     conversationId: branchId,
     id: branchId,
@@ -318,6 +335,22 @@ export async function searchConversation(uid, id, query) {
     });
 
   return results;
+}
+
+export async function getImage(uid, id, imageId) {
+  requireFirebase();
+  validateConversationId(id);
+  validateConversationId(imageId);
+
+  const snap = await conversationRef(uid, id).collection("images").doc(imageId).get();
+  if (!snap.exists) return null;
+
+  const { mimeType, data, expiresAt } = snap.data();
+  if (expiresAt) {
+    const expiration = expiresAt.toDate ? expiresAt.toDate().getTime() : new Date(expiresAt).getTime();
+    if (!(expiration > Date.now())) return null;
+  }
+  return { mimeType, data };
 }
 
 export async function deleteConversation(uid, id) {

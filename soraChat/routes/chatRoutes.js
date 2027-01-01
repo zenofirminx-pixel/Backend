@@ -13,7 +13,7 @@ import {
 } from "../controllers/chatController.js";
 import { requireUser } from "../middleware/auth.js";
 import { env } from "../config/env.js";
-import { sendMessage } from "../services/chatService.js";
+import { sendMessage, getImage } from "../services/chatService.js";
 
 const router = Router();
 
@@ -95,6 +95,16 @@ router.post("/chat", async (req, res, next) => {
 
 router.get("/conversations", conversations);
 router.get("/conversations/:conversationId/messages", messages);
+
+router.get("/conversations/:conversationId/images/:imageId", async (req, res, next) => {
+  try {
+    const image = await getImage(req.user.uid, req.params.conversationId, req.params.imageId);
+    if (!image) return res.status(404).json({ error: "Image not found." });
+    return res.json(image);
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.post("/conversations/:conversationId/branches", branch);
 router.post("/conversations/:conversationId/share", share);
