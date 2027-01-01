@@ -275,9 +275,15 @@ ${knowledgeText}`;
     reply = completion.choices?.[0]?.message?.content?.trim();
   }
   if (!reply) throw Object.assign(new Error('L’assistant n’a pas produit de réponse.'), { status: 502, code: 'EMPTY_AI_RESPONSE' });
-  const storedAttachment = attachment
-    ? await storeAttachment(uid, attachment)
-    : null;
+  let storedAttachment = null;
+  if (attachment) {
+    try {
+      storedAttachment = await storeAttachment(uid, attachment);
+    } catch (error) {
+      console.error('[Pal Assistant storage]', error.message);
+      storedAttachment = { name: attachment.name, mimeType: attachment.mimeType, type: attachment.type, unavailable: true };
+    }
+  }
 
   try {
     await saveTurn(uid, prepared.storedMessage, reply, storedAttachment);

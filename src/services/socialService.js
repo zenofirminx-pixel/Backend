@@ -620,6 +620,9 @@ export async function listConversations(uid) {
       user: cleanUser(otherUid, { ...other, photoURL }),
       lastMessage: data.lastMessage || '',
       lastSenderUid: data.lastSenderUid || '',
+      unread: Boolean(data.lastSenderUid && data.lastSenderUid !== uid) &&
+        (await doc.ref.collection('messages').orderBy('createdAt', 'desc').limit(1).get())
+          .docs.some(message => !message.data().readAt),
       updatedAt: dateValue(data.updatedAt)
     };
   }));
